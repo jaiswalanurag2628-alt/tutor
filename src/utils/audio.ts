@@ -35,6 +35,7 @@ class AudioEngine {
   private speechStartTimer: ReturnType<typeof setTimeout> | null = null;
   private ttsUrlCache = new Map<string, string>();
   private speakRequestId = 0;
+  private preferredVoiceURI: string | null = null;
 
   constructor() {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -103,6 +104,29 @@ class AudioEngine {
 
   getVoiceTone(): VoiceTone {
     return this.voiceTone;
+  }
+
+  setPreferredVoiceURI(uri: string | null) {
+    this.preferredVoiceURI = uri || null;
+  }
+
+  getPreferredVoiceURI(): string | null {
+    return this.preferredVoiceURI;
+  }
+
+  getAvailableVoices(accentFilter?: VoiceAccent): SpeechSynthesisVoice[] {
+    this.refreshVoices();
+    const all = [...this.cachedVoices];
+    const targetPrefix = accentFilter ? accentFilter.slice(0, 2).toLowerCase() : '';
+    return all.sort((a, b) => {
+      const aMatch = targetPrefix && this.normalizeLang(a.lang).startsWith(targetPrefix) ? 1 : 0;
+      const bMatch = targetPrefix && this.normalizeLang(b.lang).startsWith(targetPrefix) ? 1 : 0;
+      if (aMatch !== bMatch) return bMatch - aMatch;
+      const aNat = /natural|neural|online/i.test(a.name) ? 1 : 0;
+      const bNat = /natural|neural|online/i.test(b.name) ? 1 : 0;
+      if (aNat !== bNat) return bNat - aNat;
+      return a.name.localeCompare(b.name);
+    });
   }
 
   isSpeaking(): boolean {
@@ -560,7 +584,55 @@ class AudioEngine {
     }
   }
 
-  // Speak using either Gemini TTS (Callirrhoe) or local browser SpeechSynthesis (Indian male tone)
+  public playCustomAudio(dataUrl: string, options?: SpeakOptions) {
+    const opts = options || {};
+    this.stopSpeaking();
+    const requestId = ++this.speakRequestId;
+
+    const activeRate = opts.rate ?? this.voiceRate;
+    const el = new Audio(dataUrl);
+    el.volume = this.voiceoverVolume;
+    el.playbackRate = activeRate;
+    (el as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = true;
+
+    this.currentAudioEl = el;
+    this.isSpeakingNow = true;
+
+    el.onplay = () => {
+      if (this.speakRequestId === requestId) {
+        this.isSpeakingNow = true;
+        opts.onStart?.();
+      }
+    };
+
+    el.onended = () => {
+      if (this.speakRequestId === requestId) {
+        this.isSpeakingNow = false;
+        this.currentAudioEl = null;
+        opts.onEnd?.();
+      }
+    };
+
+    el.onerror = () => {
+      if (this.speakRequestId === requestId) {
+        this.isSpeakingNow = false;
+        this.currentAudioEl = null;
+        opts.onError?.('Unable to play the custom audio clip.');
+        opts.onEnd?.();
+      }
+    };
+
+    void el.play().catch(() => {
+      if (this.speakRequestId === requestId) {
+        this.isSpeakingNow = false;
+        this.currentAudioEl = null;
+        opts.onError?.('Browser blocked audio playback. Click Play or Test Voice again.');
+        opts.onEnd?.();
+      }
+    });
+  }
+
+  // Speak using either Gemini TTS (Callirrhoe) or local browser SpeechSynthesis (including Natural/Neural voices)
   speak(text: string, optionsOrAccent?: SpeakOptions | VoiceAccent) {
     const opts: SpeakOptions =
       typeof optionsOrAccent === 'string'
@@ -601,16 +673,25 @@ class AudioEngine {
     utterance.volume = this.voiceoverVolume;
     utterance.rate = activeRate;
 
-    const { voice, isNativeMale } = this.selectVoiceForAccent(activeAccent);
-    if (voice) {
-      utterance.voice = voice;
-    }
+    this.refreshVoices();
+    const explicitVoice = this.preferredVoiceURI
+      ? this.cachedVoices.find((v) => v.voiceURI === this.preferredVoiceURI)
+      : undefined;
 
-    // Apply warm, deeper Indian male tone pitch
-    if (activeAccent === 'hi-IN' || activeAccent === 'en-IN') {
-      utterance.pitch = isNativeMale ? 0.9 : 0.75;
+    if (explicitVoice) {
+      utterance.voice = explicitVoice;
+      utterance.pitch = 1.0;
     } else {
-      utterance.pitch = isNativeMale ? 0.95 : 0.8;
+      const { voice, isNativeMale } = this.selectVoiceForAccent(activeAccent);
+      if (voice) {
+        utterance.voice = voice;
+      }
+      // Apply warm, deeper Indian male tone pitch
+      if (activeAccent === 'hi-IN' || activeAccent === 'en-IN') {
+        utterance.pitch = isNativeMale ? 0.9 : 0.75;
+      } else {
+        utterance.pitch = isNativeMale ? 0.95 : 0.8;
+      }
     }
 
     let finished = false;

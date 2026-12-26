@@ -11,8 +11,10 @@ import {
   ChevronRight,
   Copy,
   Download,
+  Globe,
   Hand,
   ImagePlus,
+  Mic,
   Moon,
   Pause,
   Play,
@@ -20,14 +22,19 @@ import {
   RotateCcw,
   Search,
   Settings2,
+  Smartphone,
+  Square,
   Sun,
   Trash2,
+  Upload,
   Volume1,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import {
+  ExportVoiceSource,
+  ManualPlatform,
   ManualProject,
   ManualStep,
   PlaybackMode,
@@ -43,6 +50,7 @@ import {
   loadManuals,
   loadThemePreference,
   parseImportedManualFile,
+  readFileAsDataUrl,
   saveActiveManualId,
   saveManuals,
   saveThemePreference,
@@ -94,15 +102,20 @@ export default function ManualBuilderApp() {
   const [accent, setAccent] = useState<VoiceAccent>('hi-IN');
   const [voiceTone, setVoiceTone] = useState<VoiceTone>('browser-male');
   const [voiceRate, setVoiceRate] = useState<number>(0.5);
+  const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>('');
   const [isVoiceLoading, setIsVoiceLoading] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [audioError, setAudioError] = useState<string | null>(null);
+  const [isRecordingAudio, setIsRecordingAudio] = useState(false);
   const [playbackMode, setPlaybackMode] = useState<PlaybackMode>('autoplay');
   const [isPlaying, setIsPlaying] = useState(false);
   const [isUnmuted, setIsUnmuted] = useState(true);
   const [musicVol, setMusicVol] = useState(0.08);
   const [waitingInteractiveTap, setWaitingInteractiveTap] = useState(false);
 
-  // Video export state (strictly Callirrhoe voice)
+  // Video export state (Callirrhoe HD or custom recorded/uploaded audio)
+  const [exportVoiceSource, setExportVoiceSource] = useState<ExportVoiceSource>('callirrhoe');
   const [isExportingVideo, setIsExportingVideo] = useState(false);
   const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -114,12 +127,18 @@ export default function ManualBuilderApp() {
   const [newTitle, setNewTitle] = useState('');
   const [newDescription, setNewDescription] = useState('');
   const [newAuthor, setNewAuthor] = useState('');
+  const [newPlatform, setNewPlatform] = useState<ManualPlatform>('web');
+  const [newWebsiteUrl, setNewWebsiteUrl] = useState('');
   const [newTemplate, setNewTemplate] = useState<'mobile-guide' | 'blank'>('mobile-guide');
 
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [confirmDeleteManual, setConfirmDeleteManual] = useState(false);
 
   const fileUploadRef = useRef<HTMLInputElement | null>(null);
+  const audioUploadRef = useRef<HTMLInputElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordStreamRef = useRef<MediaStream | null>(null);
+  const recordChunksRef = useRef<Blob[]>([]);
   const playbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const speechActiveRef = useRef(false);
   const advanceRef = useRef<() => void>(() => {});
@@ -168,11 +187,33 @@ export default function ManualBuilderApp() {
     );
   }, [manuals]);
 
-  // Clean up timers & active export on unmount
+  // Load browser & free neural/natural voices for the current accent
+  useEffect(() => {
+    const refreshVoices = () => {
+      setAvailableVoices(audio.getAvailableVoices(accent));
+    };
+    refreshVoices();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.addEventListener('voiceschanged', refreshVoices);
+      return () => {
+        window.speechSynthesis.removeEventListener('voiceschanged', refreshVoices);
+      };
+    }
+  }, [accent]);
+
+  // Clean up timers, active recording streams, & active export on unmount
   useEffect(() => {
     return () => {
       if (playbackTimerRef.current) clearTimeout(playbackTimerRef.current);
       exportAbortRef.current?.abort();
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // Ignore stop errors on unmount
+        }
+      }
+      recordStreamRef.current?.getTracks().forEach((t) => t.stop());
       audio.stopSpeaking();
       audio.stopBackgroundMusic();
     };
@@ -235,6 +276,31 @@ export default function ManualBuilderApp() {
     const key = targetAccent === 'hi-IN' ? 'hi' : 'en';
     const text = step[key].voiceover.trim();
     setVoiceError(null);
+
+    if (step.customAudioDataUrl) {
+      audio.init();
+      audio.resume();
+      speechActiveRef.current = true;
+      audio.playCustomAudio(step.customAudioDataUrl, {
+        rate: targetRate,
+        onLoadingChange: (loading) => setIsVoiceLoading(loading),
+        onStart: () => {
+          speechActiveRef.current = true;
+        },
+        onEnd: () => {
+          speechActiveRef.current = false;
+          if (onDone) {
+            playbackTimerRef.current = setTimeout(onDone, 450);
+          }
+        },
+        onError: (msg) => {
+          setVoiceError(msg);
+          speechActiveRef.current = false;
+          setIsVoiceLoading(false);
+        },
+      });
+      return;
+    }
 
     if (!text) {
       speechActiveRef.current = false;
@@ -449,10 +515,105 @@ export default function ManualBuilderApp() {
     }
   };
 
+  const handleUploadCustomAudio = async (file: File) => {
+    if (!file.type.startsWith('audio/') && !/\.(mp3|wav|m4a|ogg|webm|aac)$/i.test(file.name)) {
+      setAudioError('Please choose an MP3, WAV, M4A, OGG, or WEBP/WEBM audio file.');
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      setAudioError('Audio clip is larger than 4 MB. Please use a shorter clip so browser storage stays healthy.');
+      return;
+    }
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      updateActiveStep((step) => ({
+        ...step,
+        customAudioDataUrl: dataUrl,
+        customAudioName: file.name,
+      }));
+      setAudioError(null);
+      setVoiceError(null);
+    } catch (err) {
+      setAudioError(err instanceof Error ? err.message : 'Could not read audio file.');
+    }
+  };
+
+  const handleStopRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+    setIsRecordingAudio(false);
+  };
+
+  const handleStartRecording = async () => {
+    setAudioError(null);
+    setVoiceError(null);
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setAudioError('Microphone recording is not supported in this browser. Upload an MP3 or WAV clip instead.');
+      return;
+    }
+    try {
+      audio.stopSpeaking();
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recordStreamRef.current = stream;
+      recordChunksRef.current = [];
+      const targetStepId = activeStep.id;
+      const targetStepNum = safeStepIndex + 1;
+
+      const mimeType = typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : undefined;
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) recordChunksRef.current.push(e.data);
+      };
+
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        recordStreamRef.current = null;
+        const blob = new Blob(recordChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        if (blob.size === 0) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result || '');
+          mutateActiveManual((manual) => ({
+            ...manual,
+            steps: manual.steps.map((s) =>
+              s.id === targetStepId
+                ? {
+                    ...s,
+                    customAudioDataUrl: dataUrl,
+                    customAudioName: `Recorded Step ${targetStepNum}`,
+                  }
+                : s
+            ),
+          }));
+        };
+        reader.onerror = () => setAudioError('Failed to save recorded audio.');
+        reader.readAsDataURL(blob);
+      };
+
+      recorder.start();
+      setIsRecordingAudio(true);
+    } catch {
+      setAudioError('Microphone access was denied. Allow mic permission in your browser or upload an audio file.');
+      setIsRecordingAudio(false);
+    }
+  };
+
   // Manual CRUD
   const handleCreateManual = (e: React.FormEvent) => {
     e.preventDefault();
-    const created = createBlankManual(newTitle, newDescription, newAuthor, newTemplate);
+    const created = createBlankManual(
+      newTitle,
+      newDescription,
+      newAuthor,
+      newTemplate,
+      newPlatform,
+      newPlatform === 'web' ? newWebsiteUrl : undefined
+    );
     setManuals((prev) => [created, ...prev]);
     setActiveManualId(created.id);
     setActiveStepIndex(0);
@@ -462,6 +623,8 @@ export default function ManualBuilderApp() {
     setNewTitle('');
     setNewDescription('');
     setNewAuthor('');
+    setNewWebsiteUrl('');
+    setNewPlatform('web');
     setNewTemplate('mobile-guide');
   };
 
@@ -487,16 +650,20 @@ export default function ManualBuilderApp() {
     }
   };
 
-  // Callirrhoe-only video download
-  const handleExportCallirrhoeVideo = async () => {
+  // Video download (Callirrhoe HD or custom recorded/uploaded audio)
+  const handleExportVideo = async (overrideSource?: ExportVoiceSource) => {
     if (isExportingVideo) return;
+    const sourceToUse = overrideSource ?? exportVoiceSource;
     stopPlayback();
     setExportError(null);
     setExportSuccess(null);
     setExportProgress({
       phase: 'audio',
       percent: 2,
-      label: 'Preparing Callirrhoe voiceover...',
+      label:
+        sourceToUse === 'custom-audio'
+          ? 'Loading your recorded/uploaded voice clips...'
+          : 'Preparing Callirrhoe voiceover...',
     });
     setIsExportingVideo(true);
 
@@ -512,6 +679,7 @@ export default function ManualBuilderApp() {
           title: text.title,
           subtitle: text.instruction,
           voiceover: text.voiceover,
+          customAudioDataUrl: step.customAudioDataUrl,
           duration: step.duration,
           screenType: step.screenType,
           screenshotDataUrl: step.screenshotDataUrl,
@@ -525,21 +693,25 @@ export default function ManualBuilderApp() {
         scenes,
         accent,
         rate: voiceRate,
+        platform: activeManual.platform,
+        websiteUrl: activeManual.websiteUrl,
+        voiceSource: sourceToUse,
         filenamePrefix: activeManual.title,
         signal: controller.signal,
         onProgress: (p) => setExportProgress(p),
       });
 
       const sizeMb = (result.sizeBytes / (1024 * 1024)).toFixed(1);
+      const voiceLabel = sourceToUse === 'custom-audio' ? 'your custom audio' : 'Callirrhoe voice';
       setExportSuccess(
-        `Downloaded ${result.filename} (${result.durationSec}s · ${sizeMb} MB) with Callirrhoe voice.`
+        `Downloaded ${result.filename} (${result.durationSec}s · ${sizeMb} MB) with ${voiceLabel}.`
       );
     } catch (err: unknown) {
       if ((err as { name?: string })?.name === 'AbortError') {
         setExportError('Video export cancelled.');
       } else {
         setExportError(
-          err instanceof Error ? err.message : 'Unable to export video with Callirrhoe voice.'
+          err instanceof Error ? err.message : 'Unable to export tutorial video.'
         );
       }
     } finally {
@@ -582,6 +754,19 @@ export default function ManualBuilderApp() {
           const file = e.target.files?.[0];
           e.target.value = '';
           if (file) void handleUploadScreenshot(file);
+        }}
+      />
+
+      {/* Hidden global custom audio upload input */}
+      <input
+        ref={audioUploadRef}
+        type="file"
+        accept="audio/*,.mp3,.wav,.m4a,.ogg,.webm,.aac"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) void handleUploadCustomAudio(file);
         }}
       />
 
@@ -674,7 +859,35 @@ export default function ManualBuilderApp() {
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center flex-wrap gap-2">
+          {/* Quick Mobile / Web Switcher */}
+          <div className="flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800">
+            <button
+              type="button"
+              onClick={() => mutateActiveManual((m) => ({ ...m, platform: 'mobile' }))}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
+                activeManual.platform === 'mobile'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>Mobile</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => mutateActiveManual((m) => ({ ...m, platform: 'web' }))}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
+                activeManual.platform === 'web'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span>Web</span>
+            </button>
+          </div>
+
           <div className="flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800">
             {ACCENT_OPTIONS.map((opt) => (
               <button
@@ -799,7 +1012,8 @@ export default function ManualBuilderApp() {
                                   : step.screenType === 'builtin-live'
                                     ? 'Live template'
                                     : 'Zoom template'}
-                              {step.showHand ? ' · Hand on' : ''}
+                              {step.showHand ? ' · Hand' : ''}
+                              {step.customAudioDataUrl ? ' · Audio' : ''}
                             </p>
                           </div>
                         </div>
@@ -851,9 +1065,13 @@ export default function ManualBuilderApp() {
               </div>
             </aside>
 
-            {/* Center Canvas: 6-Inch Smartphone Preview */}
+            {/* Center Canvas: 6-Inch Phone or 16:10 Desktop Browser Preview */}
             <section className="flex flex-col items-center justify-center px-4 sm:px-8 py-6 gap-4 bg-slate-100/70 dark:bg-slate-950">
-              <div className="w-full max-w-[330px] flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
+              <div
+                className={`w-full ${
+                  activeManual.platform === 'web' ? 'max-w-[680px]' : 'max-w-[330px]'
+                } flex items-center justify-between text-xs text-slate-600 dark:text-slate-400`}
+              >
                 <span className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
                   Step {safeStepIndex + 1} of {activeManual.steps.length}
                 </span>
@@ -882,6 +1100,8 @@ export default function ManualBuilderApp() {
               <PhonePreview
                 step={activeStep}
                 stepNumber={safeStepIndex + 1}
+                platform={activeManual.platform}
+                websiteUrl={activeManual.websiteUrl}
                 editingHand={editingHand}
                 onUpdateHandPos={(pos) =>
                   updateActiveStep((s) => ({ ...s, showHand: true, handPos: pos }))
@@ -889,8 +1109,12 @@ export default function ManualBuilderApp() {
                 onUploadClick={() => fileUploadRef.current?.click()}
               />
 
-              {/* Clean Hand Position Toolbar Below Phone */}
-              <div className="w-full max-w-[330px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
+              {/* Clean Hand Position Toolbar Below Frame */}
+              <div
+                className={`w-full ${
+                  activeManual.platform === 'web' ? 'max-w-[680px]' : 'max-w-[330px]'
+                } bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2`}
+              >
                 <div className="min-w-0 text-xs">
                   {editingHand ? (
                     <span className="font-mono font-semibold text-blue-600 dark:text-blue-400 tabular-nums">
@@ -1170,7 +1394,11 @@ export default function ManualBuilderApp() {
                           }}
                           className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                         >
-                          {editingHand ? 'Done placing' : 'Drag on phone'}
+                          {editingHand
+                            ? 'Done placing'
+                            : activeManual.platform === 'web'
+                              ? 'Drag on screen'
+                              : 'Drag on phone'}
                         </button>
                       </div>
 
@@ -1250,6 +1478,117 @@ export default function ManualBuilderApp() {
                       </div>
                     </div>
 
+                    {voiceTone === 'browser-male' && (
+                      <label className="block space-y-1.5 pt-4 border-t border-slate-100 dark:border-slate-800">
+                        <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          Browser / Natural voice
+                        </span>
+                        <select
+                          value={selectedVoiceURI}
+                          onChange={(e) => {
+                            const uri = e.target.value;
+                            setSelectedVoiceURI(uri);
+                            audio.setPreferredVoiceURI(uri);
+                          }}
+                          className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                        >
+                          <option value="">Auto (best match for accent)</option>
+                          {availableVoices.map((v) => (
+                            <option key={v.voiceURI} value={v.voiceURI}>
+                              {v.name} ({v.lang})
+                            </option>
+                          ))}
+                        </select>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                          Open in Microsoft Edge for free natural neural voices like Madhur, Swara, Prabhat, and Neerja.
+                        </p>
+                      </label>
+                    )}
+
+                    {/* Per-step real human voice clip */}
+                    <div className="space-y-2.5 pt-4 border-t border-slate-100 dark:border-slate-800">
+                      <div className="space-y-0.5">
+                        <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          Step {safeStepIndex + 1} real human voice (free)
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                          Record yourself or upload MP3/WAV from free tools like Edge-TTS, Kokoro, or Sarvam AI.
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        {isRecordingAudio ? (
+                          <button
+                            type="button"
+                            onClick={handleStopRecording}
+                            className="px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Square className="w-3.5 h-3.5 fill-current" />
+                            <span>Stop Recording</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void handleStartRecording()}
+                            className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/70 text-slate-800 dark:text-slate-100 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Mic className="w-3.5 h-3.5" />
+                            <span>Record Voice</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => audioUploadRef.current?.click()}
+                          className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/70 text-slate-800 dark:text-slate-100 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>Upload Audio</span>
+                        </button>
+                      </div>
+
+                      {activeStep.customAudioDataUrl && (
+                        <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-2.5 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium text-slate-800 dark:text-slate-100 truncate">
+                              {activeStep.customAudioName || `Step ${safeStepIndex + 1} audio`}
+                            </p>
+                            <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                              Custom audio plays automatically
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleTestVoice()}
+                              className="px-2 py-1 rounded bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-[11px] font-semibold cursor-pointer"
+                            >
+                              Play Clip
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Remove audio clip"
+                              onClick={() =>
+                                updateActiveStep((s) => ({
+                                  ...s,
+                                  customAudioDataUrl: undefined,
+                                  customAudioName: undefined,
+                                }))
+                              }
+                              className="p-1 text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {audioError && (
+                        <p className="text-xs text-rose-700 dark:text-rose-300 leading-relaxed">
+                          {audioError}
+                        </p>
+                      )}
+                    </div>
+
                     <div className="space-y-2 pt-4 border-t border-slate-100 dark:border-slate-800">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-semibold text-slate-700 dark:text-slate-300">
@@ -1305,7 +1644,7 @@ export default function ManualBuilderApp() {
                     )}
 
                     <div className="pt-4 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                      Video exports always use the <span className="font-semibold text-slate-700 dark:text-slate-200">Callirrhoe</span> voice at the speed and accent selected here.
+                      In <span className="font-semibold text-slate-700 dark:text-slate-200">Export</span>, download videos using either <span className="font-semibold text-slate-700 dark:text-slate-200">Callirrhoe (Gemini HD)</span> or your own recorded/uploaded voice clips.
                     </div>
                   </div>
                 )}
@@ -1316,17 +1655,25 @@ export default function ManualBuilderApp() {
 
         {workspaceView === 'play' && (
           <div className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-8 flex flex-col lg:flex-row items-center lg:items-start justify-center gap-8 lg:gap-12">
-            <div className="w-full max-w-[340px] shrink-0 flex flex-col items-center gap-3">
+            <div
+              className={`w-full ${
+                activeManual.platform === 'web' ? 'max-w-[680px]' : 'max-w-[340px]'
+              } shrink-0 flex flex-col items-center gap-3`}
+            >
               <PhonePreview
                 step={activeStep}
                 stepNumber={safeStepIndex + 1}
+                platform={activeManual.platform}
+                websiteUrl={activeManual.websiteUrl}
                 onHandTap={handleHandTapInPreview}
                 onGoBack={() => handleStepSelect(0)}
                 onFinishDemo={() => handleStepSelect(activeManual.steps.length - 1)}
               />
               {waitingInteractiveTap && (
                 <p className="text-xs font-semibold text-blue-600 dark:text-blue-400 text-center">
-                  Tap the pointing hand on the screen to continue
+                  {activeManual.platform === 'web'
+                    ? 'Click the pointing hand on the screen to continue'
+                    : 'Tap the pointing hand on the screen to continue'}
                 </p>
               )}
             </div>
@@ -1528,18 +1875,24 @@ export default function ManualBuilderApp() {
                 {/* Quick Download Video CTA */}
                 <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <span className="text-xs text-slate-500 dark:text-slate-400">
-                    Exports with Callirrhoe voice only
+                    {exportVoiceSource === 'custom-audio'
+                      ? 'Exports with your recorded/uploaded audio'
+                      : 'Exports with Callirrhoe HD voice'}
                   </span>
                   <button
                     type="button"
                     onClick={() => {
                       setWorkspaceView('export');
-                      void handleExportCallirrhoeVideo();
+                      void handleExportVideo();
                     }}
                     className="px-4 py-2 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 text-xs font-semibold flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Download className="w-4 h-4" />
-                    <span>Download Video (Callirrhoe)</span>
+                    <span>
+                      {exportVoiceSource === 'custom-audio'
+                        ? 'Download Video (My Audio)'
+                        : 'Download Video (Callirrhoe)'}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -1564,11 +1917,14 @@ export default function ManualBuilderApp() {
             manual={activeManual}
             accent={accent}
             voiceRate={voiceRate}
+            voiceSource={exportVoiceSource}
+            onVoiceSourceChange={setExportVoiceSource}
+            customAudioCount={activeManual.steps.filter((s) => Boolean(s.customAudioDataUrl)).length}
             isExportingVideo={isExportingVideo}
             exportProgress={exportProgress}
             exportError={exportError}
             exportSuccess={exportSuccess}
-            onExportVideo={() => void handleExportCallirrhoeVideo()}
+            onExportVideo={() => void handleExportVideo()}
             onCancelVideoExport={() => exportAbortRef.current?.abort()}
             onPrintPdf={() => {
               setWorkspaceView('guide');
@@ -1627,6 +1983,59 @@ export default function ManualBuilderApp() {
                 className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40 resize-none"
               />
             </label>
+
+            <div className="space-y-1.5">
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Platform
+              </span>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNewPlatform('mobile')}
+                  className={`p-3 rounded-lg border text-left text-xs flex items-center gap-2 cursor-pointer ${
+                    newPlatform === 'mobile'
+                      ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/40 text-blue-900 dark:text-blue-200'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <Smartphone className="w-4 h-4 shrink-0" />
+                  <div>
+                    <p className="font-bold">Mobile App</p>
+                    <p className="text-[11px] opacity-75">9:19 phone</p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewPlatform('web')}
+                  className={`p-3 rounded-lg border text-left text-xs flex items-center gap-2 cursor-pointer ${
+                    newPlatform === 'web'
+                      ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/40 text-blue-900 dark:text-blue-200'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <Globe className="w-4 h-4 shrink-0" />
+                  <div>
+                    <p className="font-bold">Web App</p>
+                    <p className="text-[11px] opacity-75">16:10 browser</p>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            {newPlatform === 'web' && (
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Website URL (optional)
+                </span>
+                <input
+                  type="text"
+                  value={newWebsiteUrl}
+                  onChange={(e) => setNewWebsiteUrl(e.target.value)}
+                  placeholder="e.g. portal.yourcompany.com"
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                />
+              </label>
+            )}
 
             <label className="block space-y-1">
               <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -1737,6 +2146,55 @@ export default function ManualBuilderApp() {
                 className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40 resize-none"
               />
             </label>
+
+            <div className="space-y-1.5">
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Platform
+              </span>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => mutateActiveManual((m) => ({ ...m, platform: 'mobile' }))}
+                  className={`p-2.5 rounded-lg border text-left text-xs font-semibold flex items-center gap-2 cursor-pointer ${
+                    activeManual.platform === 'mobile'
+                      ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/40 text-blue-900 dark:text-blue-200'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <Smartphone className="w-4 h-4 shrink-0" />
+                  <span>Mobile App</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => mutateActiveManual((m) => ({ ...m, platform: 'web' }))}
+                  className={`p-2.5 rounded-lg border text-left text-xs font-semibold flex items-center gap-2 cursor-pointer ${
+                    activeManual.platform === 'web'
+                      ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/40 text-blue-900 dark:text-blue-200'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <Globe className="w-4 h-4 shrink-0" />
+                  <span>Web App</span>
+                </button>
+              </div>
+            </div>
+
+            {activeManual.platform === 'web' && (
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Website URL (optional)
+                </span>
+                <input
+                  type="text"
+                  value={activeManual.websiteUrl || ''}
+                  onChange={(e) =>
+                    mutateActiveManual((m) => ({ ...m, websiteUrl: e.target.value }))
+                  }
+                  placeholder="e.g. portal.yourcompany.com"
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                />
+              </label>
+            )}
 
             <label className="block space-y-1">
               <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">

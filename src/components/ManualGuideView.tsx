@@ -20,6 +20,7 @@ export default function ManualGuideView({
   onJumpToStep,
 }: ManualGuideViewProps) {
   const isHindi = accent === 'hi-IN';
+  const isWeb = manual.platform === 'web';
   const langKey = isHindi ? 'hi' : 'en';
   const updatedDate = new Date(manual.updatedAt || Date.now()).toLocaleDateString(
     isHindi ? 'hi-IN' : 'en-US',
@@ -32,6 +33,8 @@ export default function ManualGuideView({
       <div className="no-print flex flex-wrap items-center justify-between gap-3 mb-8 pb-4 border-b border-slate-200 dark:border-slate-800">
         <div className="text-sm text-slate-600 dark:text-slate-400">
           {isHindi ? 'हिन्दी मैनुअल प्रीव्यू' : 'English Manual Preview'}
+          <span aria-hidden="true" className="mx-2 text-slate-300 dark:text-slate-700">·</span>
+          <span>{isWeb ? 'Web Guide' : 'Mobile Guide'}</span>
           <span aria-hidden="true" className="mx-2 text-slate-300 dark:text-slate-700">·</span>
           <span className="tabular-nums">{manual.steps.length} {manual.steps.length === 1 ? 'Step' : 'Steps'}</span>
         </div>
@@ -87,46 +90,72 @@ export default function ManualGuideView({
             return (
               <section
                 key={step.id}
-                className="print-step grid grid-cols-1 md:grid-cols-[200px_1fr] gap-6 pb-8 border-b border-slate-100 dark:border-slate-800/80 last:border-b-0 last:pb-0"
+                className={`print-step pb-8 border-b border-slate-100 dark:border-slate-800/80 last:border-b-0 last:pb-0 ${
+                  isWeb ? 'flex flex-col gap-6' : 'grid grid-cols-1 md:grid-cols-[200px_1fr] gap-6'
+                }`}
               >
                 {/* Screenshot thumbnail */}
-                <div className="mx-auto md:mx-0 w-[180px] md:w-[200px]">
-                  <div className="relative aspect-[9/19] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 flex items-center justify-center">
-                    {hasUpload ? (
-                      <>
-                        <img
-                          src={step.screenshotDataUrl}
-                          alt={t.title || `Step ${index + 1}`}
-                          referrerPolicy="no-referrer"
-                          className={`w-full h-full ${step.fit === 'cover' ? 'object-cover' : 'object-contain'}`}
-                        />
-                        {step.showHand && (
-                          <div
-                            className="absolute -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center border-2 border-white shadow-md tabular-nums"
-                            style={{ left: `${step.handPos.x}%`, top: `${step.handPos.y}%` }}
-                          >
-                            {index + 1}
-                          </div>
-                        )}
-                      </>
-                    ) : (
-                      <div className="p-4 text-center space-y-1">
-                        <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                          {step.screenType === 'builtin-home'
-                            ? 'Home Screen'
-                            : step.screenType === 'builtin-live'
-                              ? 'Live Classes'
-                              : step.screenType === 'builtin-zoom'
-                                ? 'Live Class / Zoom'
-                                : 'No screenshot'}
-                        </p>
-                        {step.showHand && (
-                          <p className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
-                            Tap at {Math.round(step.handPos.x)}%, {Math.round(step.handPos.y)}%
-                          </p>
-                        )}
+                <div className={isWeb ? 'w-full' : 'mx-auto md:mx-0 w-[180px] md:w-[200px]'}>
+                  <div
+                    className={`rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 ${
+                      isWeb ? 'flex flex-col' : 'relative aspect-[9/19] flex items-center justify-center'
+                    }`}
+                  >
+                    {isWeb && (
+                      <div className="h-7 px-3 bg-slate-100 dark:bg-slate-800/90 border-b border-slate-200 dark:border-slate-700 flex items-center gap-2 shrink-0">
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="w-2 h-2 rounded-full bg-rose-400/90" />
+                          <span className="w-2 h-2 rounded-full bg-amber-400/90" />
+                          <span className="w-2 h-2 rounded-full bg-emerald-400/90" />
+                        </div>
+                        <span className="ml-1 flex-1 min-w-0 truncate rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2.5 py-0.5 text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                          {manual.websiteUrl?.trim() || 'https://app.example.com'}
+                        </span>
                       </div>
                     )}
+                    <div
+                      className={`relative w-full ${
+                        isWeb ? 'aspect-[16/10]' : 'h-full'
+                      } flex items-center justify-center`}
+                    >
+                      {hasUpload ? (
+                        <>
+                          <img
+                            src={step.screenshotDataUrl}
+                            alt={t.title || `Step ${index + 1}`}
+                            referrerPolicy="no-referrer"
+                            className={`w-full h-full ${step.fit === 'cover' ? 'object-cover' : 'object-contain'}`}
+                          />
+                          {step.showHand && (
+                            <div
+                              className="absolute -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center border-2 border-white shadow-md tabular-nums"
+                              style={{ left: `${step.handPos.x}%`, top: `${step.handPos.y}%` }}
+                            >
+                              {index + 1}
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <div className="p-4 text-center space-y-1">
+                          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                            {step.screenType === 'builtin-home'
+                              ? 'Home Screen'
+                              : step.screenType === 'builtin-live'
+                                ? 'Live Classes'
+                                : step.screenType === 'builtin-zoom'
+                                  ? 'Live Class / Zoom'
+                                  : isWeb
+                                    ? 'No web screenshot'
+                                    : 'No screenshot'}
+                          </p>
+                          {step.showHand && (
+                            <p className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
+                              {isWeb ? 'Click' : 'Tap'} at {Math.round(step.handPos.x)}%, {Math.round(step.handPos.y)}%
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
 

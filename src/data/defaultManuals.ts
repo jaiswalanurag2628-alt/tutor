@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { CustomScreenConfig, ManualProject, ManualStep, ScreenKey, VoiceAccent } from '../types';
+import { CustomScreenConfig, ManualPlatform, ManualProject, ManualStep, ScreenKey, VoiceAccent } from '../types';
 
 export function makeId(prefix = 'id'): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -23,7 +23,7 @@ export function createNewStep(index: number, screenType: ManualStep['screenType'
     en: {
       label: `Step ${index}`,
       title: `Action for Step ${index}`,
-      instruction: 'Describe what the user should tap or check on this screen.',
+      instruction: 'Describe what the user should click, tap, or check on this screen.',
       voiceover: '',
       tip: '',
     },
@@ -41,16 +41,21 @@ export function createBlankManual(
   title: string,
   description: string,
   author: string,
-  template: 'blank' | 'mobile-guide' = 'mobile-guide'
+  template: 'blank' | 'starter-guide' = 'starter-guide',
+  platform: ManualPlatform = 'mobile',
+  websiteUrl = ''
 ): ManualProject {
   const now = new Date().toISOString();
+  const isWeb = platform === 'web';
 
   if (template === 'blank') {
     return {
       id: makeId('manual'),
-      title: title.trim() || 'Untitled User Manual',
+      title: title.trim() || (isWeb ? 'Untitled Web Manual' : 'Untitled Mobile Manual'),
       description: description.trim(),
       author: author.trim(),
+      platform,
+      websiteUrl: isWeb ? websiteUrl.trim() || 'app.yourwebsite.com' : undefined,
       defaultAccent: 'en-IN',
       defaultRate: 0.75,
       updatedAt: now,
@@ -60,11 +65,17 @@ export function createBlankManual(
 
   return {
     id: makeId('manual'),
-    title: title.trim() || 'Mobile App Walkthrough',
-    description: description.trim() || 'Step-by-step illustrated guide with screenshots and voice narration.',
+    title: title.trim() || (isWeb ? 'Web Portal Walkthrough' : 'Mobile App Walkthrough'),
+    description:
+      description.trim() ||
+      (isWeb
+        ? 'Step-by-step desktop browser guide with screenshots, click pointers, and voice narration.'
+        : 'Step-by-step mobile app guide with screenshots, tap pointers, and voice narration.'),
     author: author.trim(),
+    platform,
+    websiteUrl: isWeb ? websiteUrl.trim() || 'app.yourwebsite.com' : undefined,
     defaultAccent: 'hi-IN',
-    defaultRate: 0.5,
+    defaultRate: 0.75,
     updatedAt: now,
     steps: [
       {
@@ -76,17 +87,29 @@ export function createBlankManual(
         handPos: { x: 50, y: 50 },
         en: {
           label: 'Step 1',
-          title: 'Open the App',
-          instruction: 'Launch the app on your smartphone and sign in to reach the home screen.',
-          voiceover: 'Open the app on your phone and log in to get started.',
-          tip: 'Upload your real app screenshot in Screen & Hand.',
+          title: isWeb ? 'Open the Web Portal & Sign In' : 'Open the App',
+          instruction: isWeb
+            ? 'Open your browser, visit the portal URL, and sign in with your account.'
+            : 'Launch the app on your smartphone and sign in to reach the home screen.',
+          voiceover: isWeb
+            ? 'Open your web browser, visit the portal, and sign in to get started.'
+            : 'Open the app on your phone and log in to get started.',
+          tip: isWeb
+            ? 'Upload a full desktop browser screenshot inside the Screen tab.'
+            : 'Upload your real mobile screenshot inside the Screen tab.',
         },
         hi: {
           label: 'स्टेप 1',
-          title: 'ऐप खोलें',
-          instruction: 'अपने फोन पर ऐप खोलें और होम स्क्रीन पर पहुँचने के लिए लॉगिन करें।',
-          voiceover: 'अपने फोन पर ऐप खोलें और शुरू करने के लिए लॉगिन करें।',
-          tip: 'Screen & Hand टैब में अपना असली स्क्रीनशॉट अपलोड करें।',
+          title: isWeb ? 'वेब पोर्टल खोलें और लॉगिन करें' : 'ऐप खोलें',
+          instruction: isWeb
+            ? 'अपने ब्राउज़र में वेबसाइट खोलें और अपने अकाउंट से लॉगिन करें।'
+            : 'अपने फोन पर ऐप खोलें और होम स्क्रीन पर पहुँचने के लिए लॉगिन करें।',
+          voiceover: isWeb
+            ? 'अपना ब्राउज़र खोलें, वेबसाइट पर जाएँ और शुरू करने के लिए लॉगिन करें।'
+            : 'अपने फोन पर ऐप खोलें और शुरू करने के लिए लॉगिन करें।',
+          tip: isWeb
+            ? 'Screen टैब में अपना डेस्कटॉप स्क्रीनशॉट अपलोड करें।'
+            : 'Screen टैब में अपना असली मोबाइल स्क्रीनशॉट अपलोड करें।',
         },
       },
       {
@@ -95,20 +118,26 @@ export function createBlankManual(
         screenType: 'upload',
         fit: 'contain',
         showHand: true,
-        handPos: { x: 50, y: 58 },
+        handPos: { x: 52, y: 54 },
         en: {
           label: 'Step 2',
-          title: 'Tap the Main Action Button',
-          instruction: 'Position the pointing hand right on the button users need to tap.',
-          voiceover: 'Tap the highlighted button on your screen to continue.',
-          tip: 'Click Move Hand below the phone and drag the fingertip onto your button.',
+          title: isWeb ? 'Click the Main Action Button' : 'Tap the Main Action Button',
+          instruction: isWeb
+            ? 'Move the pointing hand right onto the menu link or button users should click.'
+            : 'Position the pointing hand right on the button users need to tap.',
+          voiceover: isWeb
+            ? 'Click the highlighted button on your screen to continue.'
+            : 'Tap the highlighted button on your screen to continue.',
+          tip: 'Click Move Hand below the preview and drag the fingertip onto your button.',
         },
         hi: {
           label: 'स्टेप 2',
-          title: 'मुख्य बटन पर टैप करें',
-          instruction: 'उंगली को उस बटन पर रखें जिस पर यूज़र को टैप करना है।',
-          voiceover: 'आगे बढ़ने के लिए स्क्रीन पर दिखाए गए बटन पर टैप करें।',
-          tip: 'फोन के नीचे Move Hand दबाकर उंगली को अपने बटन पर रखें।',
+          title: isWeb ? 'मुख्य बटन पर क्लिक करें' : 'मुख्य बटन पर टैप करें',
+          instruction: 'उंगली को उस बटन पर रखें जिस पर यूज़र को क्लिक या टैप करना है।',
+          voiceover: isWeb
+            ? 'आगे बढ़ने के लिए स्क्रीन पर दिखाए गए बटन पर क्लिक करें।'
+            : 'आगे बढ़ने के लिए स्क्रीन पर दिखाए गए बटन पर टैप करें।',
+          tip: 'प्रीव्यू के नीचे Move Hand दबाकर उंगली को अपने बटन पर रखें।',
         },
       },
       {
@@ -120,8 +149,8 @@ export function createBlankManual(
         handPos: { x: 50, y: 50 },
         en: {
           label: 'Step 3',
-          title: 'Done & Confirm',
-          instruction: 'Confirm the result on the final screen.',
+          title: 'Confirm & Finish',
+          instruction: 'Review the confirmation screen and save any changes.',
           voiceover: 'Great job! You have completed all the steps.',
           tip: '',
         },
@@ -137,9 +166,91 @@ export function createBlankManual(
   };
 }
 
+export function createStarterWebManual(): ManualProject {
+  return {
+    id: 'starter_web_portal_guide',
+    title: 'Web Portal User Manual (Sample)',
+    description: 'Desktop browser guide template showing how to log in, open dashboards, and download reports.',
+    author: 'Documentation Team',
+    platform: 'web',
+    websiteUrl: 'portal.yourcompany.com',
+    defaultAccent: 'hi-IN',
+    defaultRate: 0.75,
+    updatedAt: new Date().toISOString(),
+    steps: [
+      {
+        id: 'web_step_1',
+        duration: 4.5,
+        screenType: 'upload',
+        fit: 'contain',
+        showHand: false,
+        handPos: { x: 50, y: 50 },
+        en: {
+          label: 'Step 1',
+          title: 'Sign In to the Web Dashboard',
+          instruction: 'Open Chrome or Edge, navigate to the portal address, and enter your email and password.',
+          voiceover: 'Open your web browser, go to the portal address, and sign in with your account details.',
+          tip: 'Use Ctrl+Shift+S (Windows) or Cmd+Shift+4 (Mac) to capture crisp screenshots.',
+        },
+        hi: {
+          label: 'स्टेप 1',
+          title: 'वेब डैशबोर्ड में लॉगिन करें',
+          instruction: 'Chrome या Edge ब्राउज़र खोलें, पोर्टल का पता डालें और अपना ईमेल व पासवर्ड भरें।',
+          voiceover: 'अपना ब्राउज़र खोलें, पोर्टल पर जाएँ और अपने ईमेल व पासवर्ड से लॉगिन करें।',
+          tip: 'साफ स्क्रीनशॉट के लिए Screen टैब में PNG या JPG इमेज अपलोड करें।',
+        },
+      },
+      {
+        id: 'web_step_2',
+        duration: 5.0,
+        screenType: 'upload',
+        fit: 'contain',
+        showHand: true,
+        handPos: { x: 24, y: 38 },
+        en: {
+          label: 'Step 2',
+          title: 'Select the Required Menu Option',
+          instruction: 'Click the highlighted navigation link on the sidebar to open the module.',
+          voiceover: 'Click the highlighted option on the left menu to open your dashboard section.',
+          tip: 'Click Move Hand below the browser frame to drag the pointer onto any menu button.',
+        },
+        hi: {
+          label: 'स्टेप 2',
+          title: 'मेनू में सही विकल्प चुनें',
+          instruction: 'बांयी तरफ के मेनू में दिखाए गए विकल्प पर क्लिक करें।',
+          voiceover: 'आगे बढ़ने के लिए बांयी तरफ के मेनू में दिखाए गए विकल्प पर क्लिक करें।',
+          tip: 'Move Hand बटन दबाकर उंगली को अपने बटन पर रखें।',
+        },
+      },
+      {
+        id: 'web_step_3',
+        duration: 4.5,
+        screenType: 'upload',
+        fit: 'contain',
+        showHand: true,
+        handPos: { x: 82, y: 22 },
+        en: {
+          label: 'Step 3',
+          title: 'Save or Export Your Work',
+          instruction: 'Click the Export or Save button in the top-right corner to finish.',
+          voiceover: 'Click Save or Export in the top right corner, and your task is complete.',
+          tip: 'In the Voice tab, you can record your own human voice or upload any MP3 file for free.',
+        },
+        hi: {
+          label: 'स्टेप 3',
+          title: 'अपना काम सेव या एक्सपोर्ट करें',
+          instruction: 'ऊपर दायीं ओर मौजूद Save या Export बटन पर क्लिक करें।',
+          voiceover: 'ऊपर दायीं ओर Save या Export बटन पर क्लिक करें, आपका काम पूरा हो गया है।',
+          tip: 'Voice टैब में आप अपनी असली आवाज़ रिकॉर्ड या MP3 फाइल अपलोड कर सकते हैं।',
+        },
+      },
+    ],
+  };
+}
+
 /**
- * Loads the starter SchoolMitra tutorial manual, gracefully migrating any
- * custom screenshots, text edits, or saved hand positions from earlier versions.
+ * Loads the starter SchoolMitra mobile manual, migrating any prior localStorage
+ * custom screenshots, text edits, or saved hand positions automatically.
  */
 export function createStarterSchoolMitraManual(): ManualProject {
   let savedScreens: Partial<Record<ScreenKey, CustomScreenConfig>> = {};
@@ -151,19 +262,19 @@ export function createStarterSchoolMitraManual(): ManualProject {
       const s = window.localStorage.getItem('schoolmitra_custom_screens_v1');
       if (s) savedScreens = JSON.parse(s);
     } catch {
-      // Ignore storage parse error
+      // Ignore parse error
     }
     try {
       const t = window.localStorage.getItem('schoolmitra_scene_texts_v1');
       if (t) savedTexts = JSON.parse(t);
     } catch {
-      // Ignore storage parse error
+      // Ignore parse error
     }
     try {
       const h = window.localStorage.getItem('schoolmitra_hand_positions_v1');
       if (h) savedHandPos = JSON.parse(h);
     } catch {
-      // Ignore storage parse error
+      // Ignore parse error
     }
   }
 
@@ -206,8 +317,9 @@ export function createStarterSchoolMitraManual(): ManualProject {
   return {
     id: 'starter_schoolmitra_live_class',
     title: 'How to Join Live Class in SchoolMitra',
-    description: 'Step-by-step student and parent guide showing how to open Live Classes and join scheduled Zoom sessions.',
+    description: 'Step-by-step student and parent mobile guide showing how to open Live Classes and join scheduled Zoom sessions.',
     author: 'SchoolMitra Team',
+    platform: 'mobile',
     defaultAccent: 'hi-IN' as VoiceAccent,
     defaultRate: 0.5,
     updatedAt: new Date().toISOString(),

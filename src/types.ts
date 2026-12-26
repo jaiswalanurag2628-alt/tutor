@@ -9,6 +9,8 @@ export type ScreenKey = 'home' | 'live' | 'zoom';
 export type PlaybackMode = 'autoplay' | 'interactive';
 export type WorkspaceView = 'build' | 'play' | 'guide' | 'export';
 export type StepScreenType = 'upload' | 'builtin-home' | 'builtin-live' | 'builtin-zoom';
+export type ManualPlatform = 'mobile' | 'web';
+export type ExportVoiceSource = 'callirrhoe' | 'custom-audio';
 
 export interface CustomScreenConfig {
   dataUrl: string;
@@ -39,6 +41,8 @@ export interface ManualStep {
   duration: number; // fallback seconds when voiceover is empty
   screenType: StepScreenType;
   screenshotDataUrl?: string;
+  customAudioDataUrl?: string;
+  customAudioName?: string;
   fit: 'contain' | 'cover';
   showHand: boolean;
   handPos: {
@@ -54,6 +58,8 @@ export interface ManualProject {
   title: string;
   description: string;
   author: string;
+  platform: ManualPlatform;
+  websiteUrl?: string;
   defaultAccent: VoiceAccent;
   defaultRate: number;
   updatedAt: string;

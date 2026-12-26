@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { StepScreenType, VoiceAccent } from '../types';
+import { ExportVoiceSource, ManualPlatform, StepScreenType, VoiceAccent } from '../types';
 import { audio } from './audio';
 
 export interface ExportSceneInput {
@@ -15,6 +15,7 @@ export interface ExportSceneInput {
   duration: number;
   screenType: StepScreenType;
   screenshotDataUrl?: string;
+  customAudioDataUrl?: string;
   fit: 'contain' | 'cover';
   showHand: boolean;
   handPos: { x: number; y: number };
@@ -30,6 +31,9 @@ export interface ExportVideoOptions {
   scenes: ExportSceneInput[];
   accent: VoiceAccent;
   rate: number;
+  platform?: ManualPlatform;
+  websiteUrl?: string;
+  voiceSource?: ExportVoiceSource;
   filenamePrefix?: string;
   onProgress?: (progress: ExportProgress) => void;
   signal?: AbortSignal;
@@ -1005,8 +1009,173 @@ function drawFrame(
   ctx.fill();
 }
 
+function drawWebFrame(
+  ctx: CanvasRenderingContext2D,
+  scene: ExportSceneInput,
+  sceneIndex: number,
+  totalScenes: number,
+  sceneElapsedSec: number,
+  sceneDurationSec: number,
+  overallProgress: number,
+  accent: VoiceAccent,
+  loadedImages: (HTMLImageElement | null)[],
+  websiteUrl: string
+) {
+  const W = 1280;
+  const H = 720;
+  const fontStack = accent === 'hi-IN' ? FONT_STACK_HINDI : FONT_STACK_LATIN;
+
+  ctx.fillStyle = '#0b1120';
+  ctx.fillRect(0, 0, W, H);
+
+  const glow = ctx.createRadialGradient(200, 120, 40, 200, 120, 560);
+  glow.addColorStop(0, 'rgba(37, 99, 235, 0.22)');
+  glow.addColorStop(1, 'rgba(37, 99, 235, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, W, H);
+
+  // Left-aligned header strip
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  if (scene.name.trim()) {
+    ctx.fillStyle = '#60a5fa';
+    ctx.font = `700 15px ${fontStack}`;
+    ctx.fillText(scene.name.trim(), 56, 22);
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `800 24px ${fontStack}`;
+  const headerTitle = scene.title.trim() || `Step ${sceneIndex + 1}`;
+  ctx.fillText(truncateToWidth(ctx, headerTitle, 900), 56, 44);
+
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `600 14px monospace`;
+  ctx.fillText(`${sceneIndex + 1} / ${totalScenes}`, W - 56, 48);
+
+  // Centered Desktop Browser Frame
+  const bx = 56;
+  const by = 86;
+  const bw = W - 112;
+  const bh = 520;
+  const barH = 34;
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.6)';
+  ctx.shadowBlur = 32;
+  ctx.shadowOffsetY = 14;
+  drawRoundedRect(ctx, bx, by, bw, bh, 16);
+  ctx.fillStyle = '#1e293b';
+  ctx.fill();
+  ctx.restore();
+
+  drawRoundedRect(ctx, bx, by, bw, bh, 16);
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = 'rgba(100,116,139,0.5)';
+  ctx.stroke();
+
+  // Browser chrome dots + address pill
+  ctx.fillStyle = '#334155';
+  drawRoundedRect(ctx, bx + 1, by + 1, bw - 2, barH, 15);
+  ctx.fill();
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(bx + 1, by + 18, bw - 2, 18);
+
+  ['#f87171', '#fbbf24', '#34d399'].forEach((c, idx) => {
+    ctx.beginPath();
+    ctx.arc(bx + 20 + idx * 16, by + 17, 5, 0, Math.PI * 2);
+    ctx.fillStyle = c;
+    ctx.fill();
+  });
+
+  drawRoundedRect(ctx, bx + 84, by + 7, 360, 20, 6);
+  ctx.fillStyle = '#0f172a';
+  ctx.fill();
+  ctx.fillStyle = '#cbd5e1';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.font = `500 11px monospace`;
+  ctx.fillText(truncateToWidth(ctx, websiteUrl || 'app.yourwebsite.com', 336), bx + 96, by + 17.5);
+
+  // Inner viewport
+  const vx = bx + 2;
+  const vy = by + barH;
+  const vw = bw - 4;
+  const vh = bh - barH - 2;
+
+  ctx.save();
+  drawRoundedRect(ctx, vx, vy, vw, vh, 12);
+  ctx.clip();
+
+  const uploadedImg = loadedImages[sceneIndex];
+  if (uploadedImg) {
+    drawCustomImage(ctx, uploadedImg, scene.fit, vx, vy, vw, vh);
+  } else if (scene.screenType === 'builtin-home') {
+    drawBuiltInHomeScreen(ctx, vx, vy, vw, vh, scene.showHand, sceneElapsedSec);
+  } else if (scene.screenType === 'builtin-live') {
+    drawBuiltInLiveClassScreen(ctx, vx, vy, vw, vh, scene.showHand, sceneElapsedSec);
+  } else if (scene.screenType === 'builtin-zoom') {
+    drawBuiltInZoomScreen(ctx, vx, vy, vw, vh, sceneElapsedSec, sceneDurationSec);
+  } else {
+    drawBlankScreenPlaceholder(ctx, vx, vy, vw, vh, scene.name || `Step ${sceneIndex + 1}`, fontStack);
+  }
+
+  if (scene.showHand) {
+    const tipX = vx + (scene.handPos.x / 100) * vw;
+    const tipY = vy + (scene.handPos.y / 100) * vh;
+    drawHandPointer(ctx, tipX, tipY, sceneElapsedSec);
+  }
+
+  ctx.restore();
+
+  // Bottom caption bar
+  const capX = 56;
+  const capY = 622;
+  const capW = W - 112;
+  const capH = 68;
+  drawRoundedRect(ctx, capX, capY, capW, capH, 14);
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+  ctx.fill();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(51,65,85,0.9)';
+  ctx.stroke();
+
+  const captionText = scene.voiceover.trim() || scene.subtitle.trim() || `Step ${sceneIndex + 1} of ${totalScenes}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = `600 18px ${fontStack}`;
+  const capLines = wrapTextLines(ctx, captionText, capW - 48, 2);
+  const lineH = 24;
+  const startY = capY + capH / 2 - ((capLines.length - 1) * lineH) / 2;
+  capLines.forEach((line, i) => ctx.fillText(line, W / 2, startY + i * lineH));
+
+  // Progress line at bottom
+  const barX = 56;
+  const barY = 700;
+  const barW = W - 112;
+  drawRoundedRect(ctx, barX, barY, barW, 6, 3);
+  ctx.fillStyle = '#1e293b';
+  ctx.fill();
+  drawRoundedRect(ctx, barX, barY, Math.max(6, barW * Math.min(1, Math.max(0, overallProgress))), 6, 3);
+  ctx.fillStyle = '#3b82f6';
+  ctx.fill();
+}
+
 export async function exportCallirrhoeVideo(options: ExportVideoOptions): Promise<ExportVideoResult> {
-  const { scenes, accent, rate, filenamePrefix = 'user-manual', onProgress, signal } = options;
+  const {
+    scenes,
+    accent,
+    rate,
+    platform = 'mobile',
+    websiteUrl = 'app.yourwebsite.com',
+    voiceSource = 'callirrhoe',
+    filenamePrefix = 'user-manual',
+    onProgress,
+    signal,
+  } = options;
+  const isWeb = platform === 'web';
+  const canvasW = isWeb ? 1280 : CANVAS_W;
+  const canvasH = isWeb ? 720 : CANVAS_H;
 
   if (!scenes.length) {
     throw new Error('Add at least one step before exporting video.');
@@ -1035,16 +1204,33 @@ export async function exportCallirrhoeVideo(options: ExportVideoOptions): Promis
     }
   }
 
-  // 2. Fetch Callirrhoe voiceover ONLY for every scene that has voiceover text
+  // 2. Collect voiceover audio for every step (Callirrhoe TTS OR user's custom recorded/uploaded audio)
   const sceneAudioData: (Blob | null)[] = [];
   const totalScenes = scenes.length;
   for (let i = 0; i < totalScenes; i++) {
     const scene = scenes[i];
     checkAborted();
+
+    if (voiceSource === 'custom-audio') {
+      if (!scene.customAudioDataUrl) {
+        sceneAudioData.push(null);
+      } else {
+        sceneAudioData.push(dataUrlToBlob(scene.customAudioDataUrl, 'audio/webm'));
+      }
+      onProgress?.({
+        phase: 'audio',
+        percent: Math.round(((i + 1) / totalScenes) * 40),
+        label: scene.customAudioDataUrl
+          ? `Loaded custom audio for Step ${i + 1} of ${totalScenes}`
+          : `Step ${i + 1} has no custom audio (silent hold)`,
+      });
+      continue;
+    }
+
     onProgress?.({
       phase: 'audio',
       percent: Math.round(((i + 0.1) / totalScenes) * 40),
-      label: `Generating Callirrhoe voice for Scene ${i + 1} of ${totalScenes}...`,
+      label: `Generating Callirrhoe voice for Step ${i + 1} of ${totalScenes}...`,
     });
 
     if (!scene.voiceover.trim()) {
@@ -1068,8 +1254,8 @@ export async function exportCallirrhoeVideo(options: ExportVideoOptions): Promis
   // 3. Setup Canvas, Web Audio mixer & MediaRecorder
   const { mimeType: targetMime, ext } = pickSupportedMimeType();
   const canvas = document.createElement('canvas');
-  canvas.width = CANVAS_W;
-  canvas.height = CANVAS_H;
+  canvas.width = canvasW;
+  canvas.height = canvasH;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     throw new Error('Could not create video canvas.');
@@ -1107,7 +1293,11 @@ export async function exportCallirrhoeVideo(options: ExportVideoOptions): Promis
     const totalDurationSec = sceneDurationsSec.reduce((sum, d) => sum + d, 0);
 
     // Draw initial frame before starting recorder so frame 0 is never black
-    drawFrame(ctx, scenes[0], 0, totalScenes, 0, sceneDurationsSec[0], 0, accent, loadedImages);
+    if (isWeb) {
+      drawWebFrame(ctx, scenes[0], 0, totalScenes, 0, sceneDurationsSec[0], 0, accent, loadedImages, websiteUrl);
+    } else {
+      drawFrame(ctx, scenes[0], 0, totalScenes, 0, sceneDurationsSec[0], 0, accent, loadedImages);
+    }
 
     const canvasStream = canvas.captureStream(FRAME_RATE);
     const combinedStream = new MediaStream([
@@ -1198,22 +1388,40 @@ export async function exportCallirrhoeVideo(options: ExportVideoOptions): Promis
           const totalElapsedSec = elapsedTotalBeforeScene + Math.min(sceneElapsedSec, expectedDurationSec);
           const overallProgress = totalDurationSec > 0 ? totalElapsedSec / totalDurationSec : 0;
 
-          drawFrame(
-            ctx,
-            scene,
-            i,
-            totalScenes,
-            sceneElapsedSec,
-            expectedDurationSec,
-            overallProgress,
-            accent,
-            loadedImages
-          );
+          if (isWeb) {
+            drawWebFrame(
+              ctx,
+              scene,
+              i,
+              totalScenes,
+              sceneElapsedSec,
+              expectedDurationSec,
+              overallProgress,
+              accent,
+              loadedImages,
+              websiteUrl
+            );
+          } else {
+            drawFrame(
+              ctx,
+              scene,
+              i,
+              totalScenes,
+              sceneElapsedSec,
+              expectedDurationSec,
+              overallProgress,
+              accent,
+              loadedImages
+            );
+          }
 
           onProgress?.({
             phase: 'recording',
             percent: Math.min(96, Math.round(40 + overallProgress * 56)),
-            label: `Recording Scene ${i + 1} of ${totalScenes} with Callirrhoe voice...`,
+            label:
+              voiceSource === 'custom-audio'
+                ? `Recording Step ${i + 1} of ${totalScenes}...`
+                : `Recording Step ${i + 1} of ${totalScenes} with Callirrhoe voice...`,
           });
 
           if (!blob) {
@@ -1274,7 +1482,8 @@ export async function exportCallirrhoeVideo(options: ExportVideoOptions): Promis
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
       .slice(0, 40) || 'user-manual';
-    const filename = `${safePrefix}-callirrhoe-${accent}-${rate}x.${ext}`;
+    const voiceTag = voiceSource === 'custom-audio' ? 'custom-voice' : 'callirrhoe';
+    const filename = `${safePrefix}-${platform}-${voiceTag}-${accent}-${rate}x.${ext}`;
 
     const downloadUrl = URL.createObjectURL(finalBlob);
     const link = document.createElement('a');

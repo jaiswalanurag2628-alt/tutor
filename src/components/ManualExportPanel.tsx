@@ -5,7 +5,7 @@
 
 import React, { useRef } from 'react';
 import { Download, FileCode, FileDown, FolderInput, Printer, X, Check } from 'lucide-react';
-import { ManualProject, VoiceAccent } from '../types';
+import { ExportVoiceSource, ManualProject, VoiceAccent } from '../types';
 import { ExportProgress } from '../utils/videoExporter';
 import { downloadManualJson, downloadPrintableHtmlManual } from '../utils/storage';
 
@@ -13,6 +13,9 @@ interface ManualExportPanelProps {
   manual: ManualProject;
   accent: VoiceAccent;
   voiceRate: number;
+  voiceSource: ExportVoiceSource;
+  onVoiceSourceChange: (source: ExportVoiceSource) => void;
+  customAudioCount: number;
   isExportingVideo: boolean;
   exportProgress: ExportProgress | null;
   exportError: string | null;
@@ -34,6 +37,9 @@ export default function ManualExportPanel({
   manual,
   accent,
   voiceRate,
+  voiceSource,
+  onVoiceSourceChange,
+  customAudioCount,
   isExportingVideo,
   exportProgress,
   exportError,
@@ -45,6 +51,8 @@ export default function ManualExportPanel({
   importNotice,
 }: ManualExportPanelProps) {
   const importInputRef = useRef<HTMLInputElement | null>(null);
+  const isWeb = manual.platform === 'web';
+  const resolutionLabel = isWeb ? '1280 × 720 HD landscape' : '720 × 1280 portrait';
 
   return (
     <div className="w-full max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-8">
@@ -53,10 +61,12 @@ export default function ManualExportPanel({
           Export & Share
         </h1>
         <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
-          Download your user manual as a narrated Callirrhoe video, printable HTML/PDF document, or portable JSON project file ready for GitHub.
+          Download your user manual as a narrated tutorial video, printable HTML/PDF document, or portable JSON project file ready for GitHub.
         </p>
         <div className="pt-1 text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-2">
           <span className="font-medium text-slate-700 dark:text-slate-300">{manual.title}</span>
+          <span aria-hidden="true">·</span>
+          <span>{isWeb ? 'Web App' : 'Mobile App'}</span>
           <span aria-hidden="true">·</span>
           <span className="tabular-nums">{manual.steps.length} {manual.steps.length === 1 ? 'step' : 'steps'}</span>
           <span aria-hidden="true">·</span>
@@ -67,14 +77,16 @@ export default function ManualExportPanel({
       </header>
 
       {/* Primary Video Export Section */}
-      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-          <div className="space-y-1 max-w-xl">
+          <div className="space-y-1.5 max-w-xl">
             <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-              Tutorial Video (Callirrhoe Voice Only)
+              Tutorial Video ({isWeb ? 'Web Landscape' : 'Mobile Portrait'})
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              Exports a 720 × 1280 portrait video featuring your screenshots, animated pointing hand at your exact coordinates, step captions, and narration strictly in the Callirrhoe voice at {voiceRate}x speed.
+              {voiceSource === 'callirrhoe'
+                ? `Exports a ${resolutionLabel} video featuring your screenshots, animated pointing hand at your exact coordinates, captions, and narration strictly in Callirrhoe voice at ${voiceRate}x speed.`
+                : `Exports a ${resolutionLabel} video using your recorded or uploaded human voice clips (${customAudioCount} of ${manual.steps.length} steps have audio). Works 100% free with no quota, including on GitHub Pages.`}
             </p>
           </div>
 
@@ -97,6 +109,38 @@ export default function ManualExportPanel({
               <span>Download Video</span>
             </button>
           )}
+        </div>
+
+        <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            Video voice source
+          </span>
+          <div className="grid grid-cols-2 sm:inline-flex p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 gap-0.5">
+            <button
+              type="button"
+              disabled={isExportingVideo}
+              onClick={() => onVoiceSourceChange('callirrhoe')}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                voiceSource === 'callirrhoe'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Callirrhoe (Gemini HD)
+            </button>
+            <button
+              type="button"
+              disabled={isExportingVideo}
+              onClick={() => onVoiceSourceChange('custom-audio')}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                voiceSource === 'custom-audio'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              My Audio ({customAudioCount}/{manual.steps.length})
+            </button>
+          </div>
         </div>
 
         {isExportingVideo && exportProgress && (
