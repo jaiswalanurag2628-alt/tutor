@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { CustomScreenConfig, ScreenKey, VoiceAccent } from '../types';
+import { StepScreenType, VoiceAccent } from '../types';
 import { audio } from './audio';
 
 export interface ExportSceneInput {
@@ -13,7 +13,9 @@ export interface ExportSceneInput {
   subtitle: string;
   voiceover: string;
   duration: number;
-  screenKey: ScreenKey;
+  screenType: StepScreenType;
+  screenshotDataUrl?: string;
+  fit: 'contain' | 'cover';
   showHand: boolean;
   handPos: { x: number; y: number };
 }
@@ -28,7 +30,7 @@ export interface ExportVideoOptions {
   scenes: ExportSceneInput[];
   accent: VoiceAccent;
   rate: number;
-  customScreens: Partial<Record<ScreenKey, CustomScreenConfig>>;
+  filenamePrefix?: string;
   onProgress?: (progress: ExportProgress) => void;
   signal?: AbortSignal;
 }
@@ -802,15 +804,43 @@ function drawHandPointer(
   ctx.restore();
 }
 
+function drawBlankScreenPlaceholder(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  stepLabel: string,
+  fontStack: string
+) {
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([8, 8]);
+  drawRoundedRect(ctx, x + 28, y + 60, w - 56, h - 120, 20);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#64748b';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `700 18px ${fontStack}`;
+  ctx.fillText(stepLabel || 'App Screen', x + w / 2, y + h / 2 - 14);
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `500 13px ${fontStack}`;
+  ctx.fillText('Upload a screenshot in Build mode', x + w / 2, y + h / 2 + 16);
+}
+
 function drawFrame(
   ctx: CanvasRenderingContext2D,
   scene: ExportSceneInput,
+  sceneIndex: number,
+  totalScenes: number,
   sceneElapsedSec: number,
   sceneDurationSec: number,
   overallProgress: number,
   accent: VoiceAccent,
-  loadedImages: Partial<Record<ScreenKey, HTMLImageElement>>,
-  customScreens: Partial<Record<ScreenKey, CustomScreenConfig>>
+  loadedImages: (HTMLImageElement | null)[]
 ) {
   const fontStack = accent === 'hi-IN' ? FONT_STACK_HINDI : FONT_STACK_LATIN;
 
@@ -898,17 +928,18 @@ function drawFrame(
   drawRoundedRect(ctx, dispX, dispY, dispW, dispH, 36);
   ctx.clip();
 
-  const uploadedImg = loadedImages[scene.screenKey];
-  const screenCfg = customScreens[scene.screenKey];
+  const uploadedImg = loadedImages[sceneIndex];
 
-  if (uploadedImg && screenCfg) {
-    drawCustomImage(ctx, uploadedImg, screenCfg.fit, dispX, dispY, dispW, dispH);
-  } else if (scene.screenKey === 'home') {
-    drawBuiltInHomeScreen(ctx, dispX, dispY, dispW, dispH, scene.id <= 2, sceneElapsedSec);
-  } else if (scene.screenKey === 'live') {
-    drawBuiltInLiveClassScreen(ctx, dispX, dispY, dispW, dispH, scene.id >= 3, sceneElapsedSec);
-  } else {
+  if (uploadedImg) {
+    drawCustomImage(ctx, uploadedImg, scene.fit, dispX, dispY, dispW, dispH);
+  } else if (scene.screenType === 'builtin-home') {
+    drawBuiltInHomeScreen(ctx, dispX, dispY, dispW, dispH, scene.showHand, sceneElapsedSec);
+  } else if (scene.screenType === 'builtin-live') {
+    drawBuiltInLiveClassScreen(ctx, dispX, dispY, dispW, dispH, scene.showHand, sceneElapsedSec);
+  } else if (scene.screenType === 'builtin-zoom') {
     drawBuiltInZoomScreen(ctx, dispX, dispY, dispW, dispH, sceneElapsedSec, sceneDurationSec);
+  } else {
+    drawBlankScreenPlaceholder(ctx, dispX, dispY, dispW, dispH, scene.name, fontStack);
   }
 
   // Animated Human Pointing Hand right at user's saved fingertip coordinates
@@ -953,7 +984,7 @@ function drawFrame(
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#a8a29e';
     ctx.font = `500 18px ${fontStack}`;
-    ctx.fillText(`Step ${scene.id} of 5`, CANVAS_W / 2, capY + capH / 2);
+    ctx.fillText(`Step ${sceneIndex + 1} of ${totalScenes}`, CANVAS_W / 2, capY + capH / 2);
   }
 
   // Bottom progress bar
@@ -975,7 +1006,11 @@ function drawFrame(
 }
 
 export async function exportCallirrhoeVideo(options: ExportVideoOptions): Promise<ExportVideoResult> {
-  const { scenes, accent, rate, customScreens, onProgress, signal } = options;
+  const { scenes, accent, rate, filenamePrefix = 'user-manual', onProgress, signal } = options;
+
+  if (!scenes.length) {
+    throw new Error('Add at least one step before exporting video.');
+  }
 
   const checkAborted = () => {
     if (signal?.aborted) {
@@ -988,14 +1023,15 @@ export async function exportCallirrhoeVideo(options: ExportVideoOptions): Promis
   }
   checkAborted();
 
-  // 1. Preload uploaded screenshots
-  const loadedImages: Partial<Record<ScreenKey, HTMLImageElement>> = {};
-  const screenKeys: ScreenKey[] = ['home', 'live', 'zoom'];
-  for (const key of screenKeys) {
-    const cfg = customScreens[key];
-    if (cfg?.dataUrl) {
-      loadedImages[key] = await loadImage(cfg.dataUrl);
+  // 1. Preload per-step uploaded screenshots
+  const loadedImages: (HTMLImageElement | null)[] = [];
+  for (let i = 0; i < scenes.length; i++) {
+    const src = scenes[i].screenshotDataUrl;
+    if (src) {
+      loadedImages.push(await loadImage(src));
       checkAborted();
+    } else {
+      loadedImages.push(null);
     }
   }
 
@@ -1071,7 +1107,7 @@ export async function exportCallirrhoeVideo(options: ExportVideoOptions): Promis
     const totalDurationSec = sceneDurationsSec.reduce((sum, d) => sum + d, 0);
 
     // Draw initial frame before starting recorder so frame 0 is never black
-    drawFrame(ctx, scenes[0], 0, sceneDurationsSec[0], 0, accent, loadedImages, customScreens);
+    drawFrame(ctx, scenes[0], 0, totalScenes, 0, sceneDurationsSec[0], 0, accent, loadedImages);
 
     const canvasStream = canvas.captureStream(FRAME_RATE);
     const combinedStream = new MediaStream([
@@ -1165,12 +1201,13 @@ export async function exportCallirrhoeVideo(options: ExportVideoOptions): Promis
           drawFrame(
             ctx,
             scene,
+            i,
+            totalScenes,
             sceneElapsedSec,
             expectedDurationSec,
             overallProgress,
             accent,
-            loadedImages,
-            customScreens
+            loadedImages
           );
 
           onProgress?.({
@@ -1232,7 +1269,12 @@ export async function exportCallirrhoeVideo(options: ExportVideoOptions): Promis
 
     const finalBlob = await recorderStopped;
     const finalMime = finalBlob.type || targetMime || `video/${ext}`;
-    const filename = `schoolmitra-tutorial-callirrhoe-${accent}-${rate}x.${ext}`;
+    const safePrefix = filenamePrefix
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40) || 'user-manual';
+    const filename = `${safePrefix}-callirrhoe-${accent}-${rate}x.${ext}`;
 
     const downloadUrl = URL.createObjectURL(finalBlob);
     const link = document.createElement('a');

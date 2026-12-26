@@ -4,12 +4,8 @@
  */
 
 import React from 'react';
-import TutorialPlayer from './components/TutorialPlayer';
+import ManualBuilderApp from './components/ManualBuilderApp';
 
 export default function App() {
-  return (
-    <div className="min-h-screen bg-[#07080a] text-white overflow-hidden">
-      <TutorialPlayer />
-    </div>
-  );
+  return <ManualBuilderApp />;
 }

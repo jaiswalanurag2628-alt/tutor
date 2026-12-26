@@ -1,0 +1,220 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useRef } from 'react';
+import { ImagePlus } from 'lucide-react';
+import { ManualStep } from '../types';
+import HomeScreen from './HomeScreen';
+import LiveClassScreen from './LiveClassScreen';
+import ZoomScreen from './ZoomScreen';
+import TapHandPointer from './TapHandPointer';
+
+interface PhonePreviewProps {
+  step: ManualStep;
+  stepNumber: number;
+  editingHand?: boolean;
+  onUpdateHandPos?: (pos: { x: number; y: number }) => void;
+  onHandTap?: () => void;
+  onUploadClick?: () => void;
+  onGoBack?: () => void;
+  onFinishDemo?: () => void;
+  className?: string;
+}
+
+export default function PhonePreview({
+  step,
+  stepNumber,
+  editingHand = false,
+  onUpdateHandPos,
+  onHandTap,
+  onUploadClick,
+  onGoBack,
+  onFinishDemo,
+  className = '',
+}: PhonePreviewProps) {
+  const displayRef = useRef<HTMLDivElement | null>(null);
+  const draggingRef = useRef(false);
+
+  const updateFromPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!displayRef.current || !onUpdateHandPos) return;
+    const rect = displayRef.current.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const rawX = ((e.clientX - rect.left) / rect.width) * 100;
+    const rawY = ((e.clientY - rect.top) / rect.height) * 100;
+    const x = Math.round(Math.min(96, Math.max(4, rawX)) * 10) / 10;
+    const y = Math.round(Math.min(96, Math.max(4, rawY)) * 10) / 10;
+    onUpdateHandPos({ x, y });
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!editingHand) return;
+    e.preventDefault();
+    draggingRef.current = true;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if unsupported
+    }
+    updateFromPointer(e);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!editingHand || !draggingRef.current) return;
+    e.preventDefault();
+    updateFromPointer(e);
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore release errors
+    }
+  };
+
+  const shouldShowHand = step.showHand || editingHand;
+
+  const renderScreenContent = () => {
+    if (step.screenType === 'upload' && step.screenshotDataUrl) {
+      return (
+        <div className="relative w-full h-full bg-white overflow-hidden select-none flex items-center justify-center">
+          <img
+            src={step.screenshotDataUrl}
+            alt={step.en.title || `Step ${stepNumber}`}
+            draggable={false}
+            referrerPolicy="no-referrer"
+            className={`w-full h-full pointer-events-none ${
+              step.fit === 'cover' ? 'object-cover' : 'object-contain'
+            }`}
+          />
+        </div>
+      );
+    }
+
+    if (step.screenType === 'builtin-home') {
+      return (
+        <HomeScreen
+          onTapLiveClasses={() => onHandTap?.()}
+          highlighted={step.showHand}
+          showTapCircle={false}
+        />
+      );
+    }
+
+    if (step.screenType === 'builtin-live') {
+      return (
+        <LiveClassScreen
+          onTapJoinClass={() => onHandTap?.()}
+          onGoBack={() => onGoBack?.()}
+          highlighted={step.showHand}
+          showTapCircle={false}
+        />
+      );
+    }
+
+    if (step.screenType === 'builtin-zoom') {
+      return (
+        <ZoomScreen
+          onLeave={() => onGoBack?.()}
+          onFinishTutorial={() => onFinishDemo?.()}
+        />
+      );
+    }
+
+    return (
+      <div className="w-full h-full bg-slate-50 flex flex-col items-center justify-center p-6 text-center gap-3 select-none">
+        <div className="w-12 h-12 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-400">
+          <ImagePlus className="w-5 h-5" />
+        </div>
+        <div className="space-y-1">
+          <p className="text-sm font-semibold text-slate-800">No screenshot yet</p>
+          <p className="text-xs text-slate-500 max-w-[210px] leading-relaxed">
+            Upload a mobile app screenshot for Step {stepNumber} to preview it here.
+          </p>
+        </div>
+        {onUploadClick && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onUploadClick();
+            }}
+            className="mt-1 px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Upload Screenshot
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div
+      className={`relative w-full max-w-[330px] aspect-[9/19] bg-slate-900 rounded-[44px] px-2.5 pt-2 pb-2.5 shadow-[0_20px_50px_-15px_rgba(15,23,42,0.4)] border-[4px] border-slate-700/90 flex flex-col ${className}`}
+    >
+      {/* Slim Top Bezel Speaker Slit */}
+      <div className="h-5 flex items-center justify-center gap-2 shrink-0">
+        <div className="w-1.5 h-1.5 rounded-full bg-slate-700" />
+        <div className="w-12 h-1 rounded-full bg-slate-800" />
+      </div>
+
+      {/* Unobstructed Inner Glass Display */}
+      <div
+        ref={displayRef}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        className={`flex-1 min-h-0 rounded-[32px] overflow-hidden bg-white relative flex flex-col ${
+          editingHand ? 'cursor-crosshair touch-none select-none' : ''
+        }`}
+      >
+        <div className="w-full h-full relative">
+          {renderScreenContent()}
+
+          {shouldShowHand && (
+            <div
+              className="absolute z-30 pointer-events-none"
+              style={{
+                left: `${step.handPos.x}%`,
+                top: `${step.handPos.y}%`,
+              }}
+            >
+              {!editingHand && onHandTap && (
+                <button
+                  type="button"
+                  aria-label="Tap target"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onHandTap();
+                  }}
+                  className="absolute -left-7 -top-7 w-14 h-14 rounded-full pointer-events-auto cursor-pointer bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                />
+              )}
+              <TapHandPointer tapping={!editingHand} editing={editingHand} />
+            </div>
+          )}
+        </div>
+
+        {editingHand && (
+          <div className="absolute top-2.5 inset-x-2.5 z-40 pointer-events-none flex justify-center">
+            <div className="bg-slate-950/90 text-white px-3 py-1.5 rounded-lg text-[11px] font-medium shadow-md text-center border border-slate-700">
+              Click or drag to place the fingertip
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Bezel Indicator */}
+      <div className="h-3 shrink-0 flex items-center justify-center">
+        <div className="w-16 h-1 rounded-full bg-slate-800/80" />
+      </div>
+    </div>
+  );
+}

@@ -6,6 +6,9 @@
 export type VoiceAccent = 'hi-IN' | 'en-IN' | 'en-US';
 export type VoiceTone = 'callirrhoe' | 'browser-male';
 export type ScreenKey = 'home' | 'live' | 'zoom';
+export type PlaybackMode = 'autoplay' | 'interactive';
+export type WorkspaceView = 'build' | 'play' | 'guide' | 'export';
+export type StepScreenType = 'upload' | 'builtin-home' | 'builtin-live' | 'builtin-zoom';
 
 export interface CustomScreenConfig {
   dataUrl: string;
@@ -23,12 +26,46 @@ export interface LocalizedSceneText {
   voiceover: string;
 }
 
+export interface StepLocaleText {
+  label: string;
+  title: string;
+  instruction: string;
+  voiceover: string;
+  tip: string;
+}
+
+export interface ManualStep {
+  id: string;
+  duration: number; // fallback seconds when voiceover is empty
+  screenType: StepScreenType;
+  screenshotDataUrl?: string;
+  fit: 'contain' | 'cover';
+  showHand: boolean;
+  handPos: {
+    x: number; // 0-100 percentage
+    y: number; // 0-100 percentage
+  };
+  en: StepLocaleText;
+  hi: StepLocaleText;
+}
+
+export interface ManualProject {
+  id: string;
+  title: string;
+  description: string;
+  author: string;
+  defaultAccent: VoiceAccent;
+  defaultRate: number;
+  updatedAt: string;
+  steps: ManualStep[];
+}
+
 export interface TutorialScene {
   id: number;
   name: string;
-  duration: number; // in seconds
-  startTime: number; // in seconds
-  endTime: number; // in seconds
+  duration: number;
+  startTime: number;
+  endTime: number;
   title: string;
   subtitle?: string;
   voiceover: string;
@@ -40,7 +77,5 @@ export interface TutorialScene {
   };
   highlightElement?: 'live-classes-icon' | 'join-class-btn' | 'class-card' | 'none';
   showTapCircle?: boolean;
-  tapPosition?: { x: number; y: number }; // Percentage coordinate of tap circle
+  tapPosition?: { x: number; y: number };
 }
-
-export type PlaybackMode = 'autoplay' | 'interactive';
