@@ -1,0 +1,6 @@
+{
+  "name": "SchoolMitra Live Class Tutorial",
+  "description": "An interactive, animated 1080x1920 mobile app tutorial explaining how to join live classes in SchoolMitra, complete with voiceover, sound effects, and professional controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
