@@ -469,10 +469,13 @@ class AudioEngine {
 
     const payload = await response.json().catch(() => ({}));
     if (!response.ok || !payload?.audio) {
+      const isMissingBackend = response.status === 404 || response.status === 405;
       const message =
         typeof payload?.error === 'string' && payload.error.trim()
           ? payload.error
-          : `Unable to generate Callirrhoe voiceover (HTTP ${response.status}).`;
+          : isMissingBackend
+            ? 'Callirrhoe voice requires the Node server (with GEMINI_API_KEY). GitHub Pages hosts static files only—use Device Voice for live preview or run the app with npm start.'
+            : `Unable to generate Callirrhoe voiceover (HTTP ${response.status}).`;
       throw new Error(message);
     }
 

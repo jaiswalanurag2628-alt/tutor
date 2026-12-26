@@ -27,6 +27,17 @@ npm run dev
 
 Open `http://localhost:3000` in your browser.
 
+## Deploy to GitHub Pages
+
+This repository includes a ready-to-use GitHub Actions workflow (`.github/workflows/deploy.yml`) and a relative Vite base path (`base: './'`) so it works under subpaths like `https://<username>.github.io/<repo>/`.
+
+1. Push your code to the `main` branch on GitHub.
+2. Open your repository **Settings → Pages**.
+3. Under **Build and deployment → Source**, choose **GitHub Actions** (do **not** choose "Deploy from a branch", or GitHub Pages will serve raw unbuilt `.tsx` files and show a blank page).
+4. Wait ~1 minute for the **Deploy to GitHub Pages** workflow in the **Actions** tab to finish, then refresh your site URL.
+
+> **Note:** GitHub Pages hosts static files only. The full manual builder, screenshots, pointing hand, Hindi/English device voice, interactive player, HTML/PDF guide, and JSON import/export all work directly on GitHub Pages. Server-side **Callirrhoe** Gemini TTS audio & video export require running `npm start` on a Node.js host with `GEMINI_API_KEY` set.
+
 ## Environment Variables
 
 | Variable | Required | Description |
